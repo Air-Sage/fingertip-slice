@@ -7,3 +7,5 @@ https://www.apache.org/licenses/LICENSE-2.0
   https://www.npmjs.com/package/@mediapipe/tasks-vision
 - `hand_landmarker.task` — MediaPipe Hand Landmarker 模型（float16，版本 1）
   https://ai.google.dev/edge/mediapipe/solutions/vision/hand_landmarker
+- `face_landmarker.task` — MediaPipe Face Landmarker 模型（float16，版本 1），只用来驱动卡通头像
+  https://ai.google.dev/edge/mediapipe/solutions/vision/face_landmarker

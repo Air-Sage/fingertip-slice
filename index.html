@@ -26,6 +26,14 @@ body.frenzy #shade{box-shadow:inset 0 0 140px rgba(255,205,50,.42)}
 /* 菜单和结算时再压暗一层，文字压在摄像头画面上也读得清 */
 body.cam[data-state=menu] #shade,body.cam[data-state=over] #shade,body.cam[data-state=title] #shade{background-color:rgba(6,19,26,.4)}
 
+/* 卡通头像层：盖在摄像头画面上面，真实画面完全不显示 */
+#avatar{position:absolute;inset:0;width:100%;height:100%;display:none;
+  background:radial-gradient(rgba(255,255,255,.07) 1px,transparent 1.6px) 0 0/30px 30px,
+    radial-gradient(110% 85% at 50% 32%,#14454f 0%,#0a2731 46%,var(--ink) 100%)}
+body.cam.avatar #avatar{display:block}
+body.cam.avatar[data-state=playing] #avatar{filter:brightness(.82) saturate(.9)}   /* 游戏中头像压暗一点，别抢水果的戏 */
+body.cam.avatar[data-state=menu] #shade,body.cam.avatar[data-state=over] #shade{background-color:rgba(6,19,26,.24)}
+
 #stage{position:absolute;inset:0;width:100%;height:100%;pointer-events:none;z-index:3}
 
 /* ---------- 各个界面 ---------- */
@@ -71,6 +79,7 @@ body[data-state=title] #s-title,body[data-state=menu] #s-menu,body[data-state=ov
 
 .tips{display:flex;flex-wrap:wrap;justify-content:center;gap:10px;margin:0;padding:0;list-style:none}
 .tips li{font-size:14px;font-weight:700;padding:.5em 1em;border-radius:999px;background:rgba(6,19,26,.6);border:1px solid rgba(255,255,255,.14)}
+.row{display:flex;flex-wrap:wrap;justify-content:center;gap:0 14px}
 body.nocam .only-cam,body:not(.nocam) .only-nocam{display:none}
 
 /* ---------- 结算 ---------- */
@@ -126,6 +135,7 @@ body[data-mode=timed] #hearts,body[data-mode=survival] #timer{display:none}
 </head>
 <body data-state="title" data-mode="timed">
 <video id="cam" playsinline muted></video>
+<canvas id="avatar"></canvas>
 <div id="shade"></div>
 
 <section id="s-title" class="screen">
@@ -136,7 +146,7 @@ body[data-mode=timed] #hearts,body[data-mode=survival] #timer{display:none}
     <button id="btnCam" class="btn">开启摄像头</button>
     <button id="btnMouse" class="link">不开摄像头，用鼠标或触屏划着玩</button>
     <p id="status" class="note" role="status">正在加载手部识别…</p>
-    <p class="note">画面只在你的设备上处理，不会上传，也不会保存。</p>
+    <p class="note">不用露脸：屏幕上显示的是卡通头像，不是你的真实画面。<br>摄像头画面只在你的设备上用来识别动作，不上传，也不保存。</p>
   </div>
 </section>
 
@@ -155,6 +165,10 @@ body[data-mode=timed] #hearts,body[data-mode=survival] #timer{display:none}
       <li>别碰带刺的黑球</li>
       <li>切到金色星星会下果雨</li>
     </ul>
+    <div class="row only-cam">
+      <button id="btnNextLook" class="link">换个头像</button>
+      <button id="btnShowCam" class="link">显示真实画面</button>
+    </div>
     <button id="btnUseCam" class="link only-nocam">改用摄像头玩</button>
   </div>
 </section>

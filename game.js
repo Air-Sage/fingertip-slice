@@ -1,6 +1,7 @@
 // 指尖切果 —— 用摄像头识别食指指尖，挥手切水果。
 // 手部识别：MediaPipe Hand Landmarker（文件都在 vendor/ 里，不依赖外网）。
-import { FilesetResolver, HandLandmarker } from './vendor/vision_bundle.mjs';
+import { FilesetResolver, HandLandmarker, FaceLandmarker } from './vendor/vision_bundle.mjs';
+import { LOOKS, createAvatar, updateFace, drawAvatar, drawCartoonHand } from './avatar.js';
 
 const TAU = Math.PI * 2;
 const $ = (s) => document.querySelector(s);
@@ -25,6 +26,7 @@ const BLADE_KEEP_MS = 350;  // 手短暂丢失（挥太快糊掉）时，刀光�
 const video = $('#cam');
 const canvas = $('#stage');
 const ctx = canvas.getContext('2d');
+const acv = $('#avatar'), actx = acv.getContext('2d');   // 卡通头像画在这一层，盖住摄像头画面
 let W = 0, H = 0, DPR = 1, R = 50;
 const view = { ox: 0, oy: 0, dw: 1, dh: 1 };
 
@@ -39,7 +41,7 @@ function layoutVideo() {
 function resize() {
   DPR = Math.min(window.devicePixelRatio || 1, 2);
   W = window.innerWidth; H = window.innerHeight;
-  canvas.width = Math.round(W * DPR); canvas.height = Math.round(H * DPR);
+  canvas.width = acv.width = Math.round(W * DPR); canvas.height = acv.height = Math.round(H * DPR);
   R = clamp(Math.min(W, H) * 0.085, 36, 88);
   layoutVideo();
 }
@@ -412,6 +414,16 @@ const store = {
   get(k) { try { return +localStorage.getItem('fingertip-slice.' + k) || 0; } catch { return 0; } },
   set(k, v) { try { localStorage.setItem('fingertip-slice.' + k, v); } catch { /* 存不了就算了 */ } },
 };
+// 默认用卡通头像代替真人画面（不露脸）；玩家可以换形象，也可以改回真实画面
+Object.assign(S, { avatarOn: !store.get('realcam'), look: store.get('look') % LOOKS.length, faceN: 0, faceMs: 0, faceReady: false });
+const avatar = createAvatar();
+function applyAvatarMode() {
+  document.body.classList.toggle('avatar', S.avatarOn);
+  $('#btnShowCam').textContent = S.avatarOn ? '显示真实画面' : '改回卡通头像';
+  $('#btnNextLook').hidden = !S.avatarOn;
+}
+function setAvatarOn(on) { S.avatarOn = on; store.set('realcam', on ? 0 : 1); applyAvatarMode(); }
+function nextLook() { S.look = (S.look + 1) % LOOKS.length; store.set('look', S.look); }
 
 let dwell = [];
 function setState(s) {
@@ -783,6 +795,13 @@ function drawHands() {   // 菜单里画出手的骨架，让人一眼确认"认
     for (let i = 0; i < pts.length; i++) { if (i === 8) continue; ctx.beginPath(); ctx.arc(pts[i].x, pts[i].y, 3.2, 0, TAU); ctx.fill(); }
   }
 }
+function renderAvatar(dt, now) {   // 头像和卡通手单独一层，在界面文字和水果的后面
+  if (!S.camOn || !S.avatarOn) return;
+  actx.setTransform(DPR, 0, 0, DPR, 0, 0); actx.clearRect(0, 0, W, H);
+  const look = LOOKS[S.look];
+  drawAvatar(actx, avatar, look, dt, now, W, H);
+  for (const pts of S.hands) drawCartoonHand(actx, pts, look);
+}
 function render(now) {
   ctx.setTransform(DPR, 0, 0, DPR, 0, 0); ctx.clearRect(0, 0, W, H);
   if (S.shake > 0 && !reduceMotion) { const m = S.shake * S.shake * 16; ctx.translate(rand(-m, m), rand(-m, m)); }
@@ -801,7 +820,7 @@ function render(now) {
   }
   ctx.globalAlpha = 1;
   drawFxFront();
-  if (S.state === 'menu' || S.state === 'over') drawHands();
+  if ((S.state === 'menu' || S.state === 'over') && !S.avatarOn) drawHands();
   for (const b of blades.values()) drawBlade(b, now);
   ctx.textAlign = 'center'; ctx.textBaseline = 'middle'; ctx.lineJoin = 'round';
   for (const p of pops) {
@@ -821,19 +840,20 @@ function frame(now) {
   const dt = Math.min(0.05, raw);
   if (raw > 0) fps = lerp(fps, 1 / raw, 0.05);
   if (pollVideo && video.currentTime !== lastVideoT) { lastVideoT = video.currentTime; pollVideo(); }
+  if (S.camOn && now - detect.last > 80) detect();   // 兜底：视频帧回调没来时（比如画面被盖住），也照样识别
   if (!S.freeze) update(dt, now);
-  render(now);
-  if (!el.debug.hidden) el.debug.textContent = `fps ${fps.toFixed(0)}  识别 ${S.detMs.toFixed(1)}ms ×${S.detN}  ${S.delegate}  手 ${S.hands.length}  ${video.videoWidth}×${video.videoHeight}`;
+  render(now); renderAvatar(dt, now);
+  if (!el.debug.hidden) el.debug.textContent = `fps ${fps.toFixed(0)}  识别 ${S.detMs.toFixed(1)}ms ×${S.detN}  ${S.delegate}  手 ${S.hands.length}  脸 ${S.faceMs.toFixed(1)}ms ×${S.faceN}  ${video.videoWidth}×${video.videoHeight}`;
   requestAnimationFrame(frame);
 }
 
 // =====================================================================
 //  手部识别 + 摄像头
 // =====================================================================
-let landmarker = null, pollVideo = null, lastVideoT = -1;
+let landmarker = null, faceLm = null, fileset = null, pollVideo = null, lastVideoT = -1;
 const asset = (p) => new URL(p, import.meta.url).href;
 const modelReady = (async () => {
-  const fileset = await FilesetResolver.forVisionTasks(asset('./vendor/wasm'));
+  fileset = await FilesetResolver.forVisionTasks(asset('./vendor/wasm'));
   const opts = (delegate) => ({
     baseOptions: { modelAssetPath: asset('./vendor/hand_landmarker.task'), delegate },
     runningMode: 'VIDEO', numHands: 2,
@@ -856,6 +876,17 @@ navigator.permissions?.query({ name: 'camera' }).then((p) => {
   sync(); p.onchange = sync;
 }).catch(() => { /* 不支持查询的浏览器：点按钮时再说 */ });
 
+// 人脸识别只给卡通头像用：手部模型就绪后再在后台加载，不挡开局
+const faceReady = modelReady.then(async () => {
+  const opts = (delegate) => ({
+    baseOptions: { modelAssetPath: asset('./vendor/face_landmarker.task'), delegate },
+    runningMode: 'VIDEO', numFaces: 1, outputFaceBlendshapes: true,
+  });
+  try { faceLm = await FaceLandmarker.createFromOptions(fileset, opts('GPU')); }
+  catch (e) { faceLm = await FaceLandmarker.createFromOptions(fileset, opts('CPU')); }
+  S.faceReady = true;
+}).catch((e) => { console.warn('人脸识别没加载成功，头像不会跟着动', e); S.faceError = String((e && e.message) || e); });
+
 function detect() {
   if (!landmarker || !S.camOn || video.readyState < 2 || !video.videoWidth) return;
   const now = performance.now();
@@ -864,6 +895,13 @@ function detect() {
   try { res = landmarker.detectForVideo(video, now); } catch (e) { console.warn(e); return; }
   S.detMs = lerp(S.detMs, performance.now() - now, 0.1); S.detN++;
   onHands(res.landmarks || [], now);
+  if (faceLm && S.avatarOn && S.detN % 2 === 0) {   // 头像不需要那么跟手，隔一帧识别一次脸，省一半开销
+    try {
+      const fr = faceLm.detectForVideo(video, now);
+      if (updateFace(avatar, fr, toScreen, now)) S.faceN++;
+      S.faceMs = lerp(S.faceMs, performance.now() - now, 0.1);
+    } catch (e) { console.warn(e); }
+  }
 }
 detect.last = 0;
 function startTracking() {
@@ -888,7 +926,7 @@ async function startCamera() {
       video: { facingMode: 'user', width: { ideal: 1280 }, height: { ideal: 720 }, frameRate: { ideal: 60 } },
     });
     video.srcObject = stream; await video.play();
-    S.camOn = true; document.body.classList.add('cam'); document.body.classList.remove('nocam'); layoutVideo();
+    S.camOn = true; document.body.classList.add('cam'); document.body.classList.remove('nocam'); applyAvatarMode(); layoutVideo();
     el.status.textContent = '正在加载手部识别…';
     await modelReady;
     startTracking(); toMenu();
@@ -906,6 +944,8 @@ function startPointerMode() { sfx.init(); document.body.classList.add('nocam'); 
 $('#btnCam').addEventListener('click', startCamera);
 $('#btnUseCam').addEventListener('click', () => { clearField(); setState('title'); startCamera(); });
 $('#btnMouse').addEventListener('click', startPointerMode);
+$('#btnNextLook').addEventListener('click', nextLook);
+$('#btnShowCam').addEventListener('click', () => setAvatarOn(!S.avatarOn));
 document.querySelectorAll('#s-menu .target').forEach((b) => b.addEventListener('click', () => startGame(b.dataset.mode)));
 $('#again').addEventListener('click', () => startGame(S.mode));
 $('#toMenu').addEventListener('click', toMenu);
@@ -913,6 +953,8 @@ $('#mute').addEventListener('click', () => { sfx.init(); $('#mute').textContent 
 addEventListener('keydown', (e) => {
   if (e.key === 'Escape' && (S.state === 'playing' || S.state === 'over')) toMenu();
   if (e.key === 'm' || e.key === 'M') $('#mute').click();
+  if ((e.key === 'c' || e.key === 'C') && S.camOn && S.avatarOn) nextLook();        // C 换头像
+  if ((e.key === 'v' || e.key === 'V') && S.camOn) setAvatarOn(!S.avatarOn);       // V 切换头像 / 真实画面
 });
 addEventListener('pointerdown', (e) => {
   if (e.target.closest('button')) return;
@@ -930,7 +972,7 @@ resize();
 if (params.has('debug')) el.debug.hidden = false;
 // 调试/自测用：?sheet 看全部水果贴图；window.__fs 可以直接驱动游戏
 window.__fs = {
-  S, F, view, fruits, halves, blades, startGame, toMenu, launch, startPointerMode, startCamera, modelReady,
+  S, F, view, fruits, halves, blades, avatar, LOOKS, faceReady, setAvatarOn, nextLook, startGame, toMenu, launch, startPointerMode, startCamera, modelReady,
   tip(id, x, y, t = performance.now()) { moveBlade(getBlade(id, 'hand'), x, y, t); },
   put(key, x, y) { const f = launch(F[key]); Object.assign(f, { x, y, vx: 0, vy: 0, vr: 0 }); return f; },
 };
@@ -943,6 +985,17 @@ if (params.has('sheet')) {
     drawSprite(T.sprite, x, cell * 0.6, r, 0);
     if (T.halfA) { drawSprite(T.halfA, x, cell * 1.55, r, 0.5); drawSprite(T.halfB, x, cell * 2.45, r, 0.5); }
   });
+} else if (params.has('looks')) {   // 调试：看全部头像形象和几种表情
+  document.body.dataset.state = 'sheet';
+  const poses = [{}, { yaw: 0.85, smile: 0.9 }, { yaw: -0.75, pitch: 0.5, jaw: 0.6, browUp: 0.9 }, { roll: 0.28, blinkL: 1, smile: 0.8, pitch: -0.5 }, { browDown: 1, pucker: 0.8, smile: 0 }];
+  const cw = W / LOOKS.length, chh = H / poses.length, now = performance.now();
+  ctx.setTransform(DPR, 0, 0, DPR, 0, 0);
+  LOOKS.forEach((look, i) => poses.forEach((p, j) => {
+    const av = createAvatar(); av.everSeen = true; av.seenAt = now;
+    Object.assign(av.t, { x: cw * (i + 0.5), y: chh * (j + 0.42), hw: Math.min(cw, chh) * 0.27 }, p);
+    ctx.save(); ctx.beginPath(); ctx.rect(cw * i, chh * j, cw, chh); ctx.clip();
+    drawAvatar(ctx, av, look, 1, now, W, H); ctx.restore();
+  }));
 } else {
   if (params.get('cam') === '0') startPointerMode();
   requestAnimationFrame(frame);

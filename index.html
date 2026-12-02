@@ -1,0 +1,201 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover,user-scalable=no">
+<title>指尖切果</title>
+<style>
+*{box-sizing:border-box}
+:root{
+  --ink:#06131a; --paper:#f2fbf3; --mist:rgba(242,251,243,.68);
+  --lime:#d8ff3e; --rose:#ff4d6d;
+  --round:ui-rounded,"SF Pro Rounded","PingFang SC","Hiragino Sans GB","Microsoft YaHei",system-ui,sans-serif;
+}
+html,body{height:100%;margin:0;overflow:hidden;color:var(--paper);font-family:var(--round);
+  -webkit-font-smoothing:antialiased;user-select:none;-webkit-user-select:none;touch-action:none;overscroll-behavior:none}
+body{background:radial-gradient(110% 85% at 50% 32%,#14454f 0%,#0a2731 46%,var(--ink) 100%)}
+
+/* 摄像头画面：镜像、压暗，让水果的颜色跳出来 */
+#cam{position:absolute;left:0;top:0;transform:scaleX(-1);object-fit:fill;opacity:0;transition:opacity .6s;
+  filter:saturate(.8) brightness(.6) contrast(1.06)}
+body.cam #cam{opacity:1}
+#shade{position:absolute;inset:0;pointer-events:none;transition:box-shadow .4s;
+  background:radial-gradient(120% 95% at 50% 42%,rgba(6,19,26,0) 42%,rgba(6,19,26,.74) 100%)}
+body:not(.cam) #shade{background-image:radial-gradient(rgba(255,255,255,.07) 1px,transparent 1.6px);background-size:30px 30px}
+body.frenzy #shade{box-shadow:inset 0 0 140px rgba(255,205,50,.42)}
+/* 菜单和结算时再压暗一层，文字压在摄像头画面上也读得清 */
+body.cam[data-state=menu] #shade,body.cam[data-state=over] #shade,body.cam[data-state=title] #shade{background-color:rgba(6,19,26,.4)}
+
+#stage{position:absolute;inset:0;width:100%;height:100%;pointer-events:none;z-index:3}
+
+/* ---------- 各个界面 ---------- */
+.screen{position:absolute;inset:0;z-index:2;display:none;place-items:center;text-align:center;
+  padding:max(20px,env(safe-area-inset-top)) 22px max(20px,env(safe-area-inset-bottom))}
+body[data-state=title] #s-title,body[data-state=menu] #s-menu,body[data-state=over] #s-over{display:grid}
+.col{display:flex;flex-direction:column;align-items:center;gap:clamp(14px,2.6vh,26px);max-width:760px}
+.eyebrow{margin:0;font-size:clamp(13px,1.9vmin,16px);font-weight:800;letter-spacing:.32em;text-indent:.32em;color:var(--lime)}
+.lead{margin:0;font-size:clamp(16px,2.5vmin,22px);line-height:1.6;color:var(--paper);text-wrap:balance;text-shadow:0 2px 14px rgba(0,0,0,.5)}
+.note{margin:0;font-size:14px;line-height:1.6;color:var(--mist);text-shadow:0 1px 10px rgba(0,0,0,.6)}
+
+/* 标题：一刀把字切成两半 */
+.logo{position:relative;margin:0;font-size:clamp(60px,15vmin,168px);font-weight:900;line-height:1.05;letter-spacing:.04em;color:transparent}
+.logo::before,.logo::after{content:attr(data-text);position:absolute;inset:0;filter:drop-shadow(0 8px 26px rgba(0,0,0,.45))}
+.logo::before{color:var(--paper);clip-path:polygon(0 0,100% 0,100% 36%,0 68%);transform:translate(-.035em,-.03em)}
+.logo::after{color:var(--lime);clip-path:polygon(0 68%,100% 36%,100% 100%,0 100%);transform:translate(.035em,.03em)}
+.logo i{position:absolute;left:-6%;right:-6%;top:52%;height:3px;border-radius:3px;transform:rotate(-8.2deg);
+  background:linear-gradient(90deg,transparent,#fff 18%,#fff 82%,transparent);box-shadow:0 0 18px rgba(216,255,62,.9)}
+
+.btn{font:inherit;font-weight:800;font-size:clamp(17px,2.5vmin,22px);color:var(--ink);background:var(--lime);border:0;
+  border-radius:999px;padding:.85em 2em;cursor:pointer;box-shadow:0 12px 34px rgba(216,255,62,.28);transition:transform .12s,filter .12s}
+.btn:hover{filter:brightness(1.07)}
+.btn:active{transform:translateY(2px)}
+.btn[disabled]{opacity:.6;cursor:progress}
+.link{font:inherit;font-size:15px;color:var(--mist);background:none;border:0;padding:.6em 1em;cursor:pointer;
+  text-decoration:underline;text-underline-offset:4px}
+.link:hover{color:var(--paper)}
+.btn:focus-visible,.link:focus-visible,.target:focus-visible,#mute:focus-visible{outline:3px solid #fff;outline-offset:5px}
+
+/* 圆形目标：食指停在上面，外圈走满就选中 */
+.targets{display:flex;flex-wrap:wrap;justify-content:center;gap:clamp(26px,7vmin,84px);margin:clamp(6px,2vh,20px) 0}
+.target{--p:0;position:relative;width:clamp(138px,24vmin,216px);aspect-ratio:1;border:0;border-radius:50%;cursor:pointer;
+  font:inherit;color:var(--paper);background:rgba(6,19,26,.62);display:grid;place-content:center;gap:.3em;
+  transition:background .2s,transform .2s}
+.target::before{content:"";position:absolute;inset:-10px;border-radius:50%;
+  background:conic-gradient(var(--lime) calc(var(--p)*360deg),rgba(255,255,255,.26) 0);
+  -webkit-mask:radial-gradient(farthest-side,transparent calc(100% - 7px),#000 calc(100% - 6px));
+  mask:radial-gradient(farthest-side,transparent calc(100% - 7px),#000 calc(100% - 6px))}
+.target b{font-size:clamp(24px,4.6vmin,40px);font-weight:900;letter-spacing:.06em}
+.target span{font-size:clamp(12px,1.8vmin,15px);color:var(--mist);font-weight:700}
+.target:hover,.target.hot{background:rgba(216,255,62,.16);transform:scale(1.04)}
+.target.ghost b{font-size:clamp(20px,3.6vmin,30px)}
+
+.tips{display:flex;flex-wrap:wrap;justify-content:center;gap:10px;margin:0;padding:0;list-style:none}
+.tips li{font-size:14px;font-weight:700;padding:.5em 1em;border-radius:999px;background:rgba(6,19,26,.6);border:1px solid rgba(255,255,255,.14)}
+body.nocam .only-cam,body:not(.nocam) .only-nocam{display:none}
+
+/* ---------- 结算 ---------- */
+.final{font-size:clamp(84px,20vmin,200px);font-weight:900;line-height:.95;font-variant-numeric:tabular-nums;letter-spacing:-.03em;
+  text-shadow:0 10px 40px rgba(0,0,0,.5)}
+.final small{font-size:.2em;margin-left:.2em;letter-spacing:0;color:var(--mist)}
+.record{margin:0;font-weight:900;color:var(--ink);background:var(--lime);padding:.3em 1em;border-radius:999px;font-size:15px}
+.record[hidden]{display:none}
+.stats{display:flex;gap:clamp(18px,5vmin,48px);margin:0}
+.stats div{display:flex;flex-direction:column;gap:4px}
+.stats dt{font-size:13px;color:var(--mist);font-weight:700}
+.stats dd{margin:0;font-size:clamp(22px,3.6vmin,32px);font-weight:900;font-variant-numeric:tabular-nums}
+
+/* ---------- 游戏中的信息 ---------- */
+#hud{position:absolute;inset:0;z-index:4;pointer-events:none;display:none;text-shadow:0 2px 16px rgba(0,0,0,.6)}
+body[data-state=playing] #hud{display:block}
+.score{position:absolute;left:clamp(16px,3vw,40px);top:clamp(10px,2.2vh,26px);line-height:1}
+#score{display:inline-block;font-size:clamp(52px,10vmin,104px);font-weight:900;font-variant-numeric:tabular-nums;letter-spacing:-.02em;transform-origin:left center}
+#score.bump{animation:bump .22s ease-out}
+.score small{display:block;margin-top:.55em;font-size:14px;font-weight:700;color:var(--mist)}
+.side{position:absolute;right:clamp(16px,3vw,40px);top:clamp(10px,2.2vh,26px);line-height:1;text-align:right}
+#timer{font-size:clamp(44px,8vmin,84px);font-weight:900;font-variant-numeric:tabular-nums}
+#timer small{font-size:.3em;margin-left:.2em;color:var(--mist)}
+#timer.low{color:var(--rose)}
+#hearts{display:flex;gap:8px;justify-content:flex-end;padding-top:8px}
+#hearts svg{width:clamp(30px,4.8vmin,46px);fill:var(--rose);filter:drop-shadow(0 2px 8px rgba(0,0,0,.5));transition:fill .25s,transform .25s}
+#hearts svg.gone{fill:rgba(255,255,255,.2);transform:scale(.78)}
+body[data-mode=timed] #hearts,body[data-mode=survival] #timer{display:none}
+#banner{position:absolute;left:50%;top:17%;transform:translate(-50%,-50%) scale(.8);opacity:0;white-space:nowrap;
+  font-size:clamp(30px,6.4vmin,68px);font-weight:900;color:var(--lime);text-shadow:0 4px 26px rgba(0,0,0,.65);
+  transition:opacity .22s,transform .28s cubic-bezier(.2,1.6,.4,1)}
+#banner.show{opacity:1;transform:translate(-50%,-50%) scale(1)}
+
+#track{position:absolute;left:50%;bottom:max(18px,4vh);transform:translateX(-50%);z-index:4;pointer-events:none;white-space:nowrap;
+  font-size:15px;font-weight:800;padding:.6em 1.2em;border-radius:999px;background:rgba(6,19,26,.78);border:1px solid rgba(255,255,255,.18);
+  opacity:0;transition:opacity .3s}
+#track.show{opacity:1}
+#track.ok{color:var(--lime)}
+#mute{position:absolute;right:14px;bottom:14px;z-index:5;width:44px;height:44px;border-radius:50%;border:1px solid rgba(255,255,255,.2);
+  background:rgba(6,19,26,.6);color:var(--paper);font:inherit;font-size:13px;font-weight:800;cursor:pointer}
+#flash{position:absolute;inset:0;z-index:6;pointer-events:none;background:var(--rose);opacity:0}
+#flash.on{animation:flash .5s ease-out}
+#debug{position:absolute;left:10px;bottom:10px;z-index:7;font:12px/1.5 ui-monospace,Menlo,monospace;color:#9fe;white-space:pre;pointer-events:none}
+
+@keyframes bump{0%{transform:scale(1)}40%{transform:scale(1.16)}100%{transform:scale(1)}}
+@keyframes flash{0%{opacity:0}18%{opacity:.5}100%{opacity:0}}
+@media (prefers-reduced-motion:reduce){
+  #banner{transition:opacity .2s}
+  #score.bump{animation:none}
+  #flash.on{animation-duration:.2s}
+}
+</style>
+</head>
+<body data-state="title" data-mode="timed">
+<video id="cam" playsinline muted></video>
+<div id="shade"></div>
+
+<section id="s-title" class="screen">
+  <div class="col">
+    <p class="eyebrow">摄像头体感小游戏</p>
+    <h1 class="logo" data-text="指尖切果">指尖切果<i></i></h1>
+    <p class="lead">举起食指，对着镜头挥一挥，<br>把飞起来的水果切开。</p>
+    <button id="btnCam" class="btn">开启摄像头</button>
+    <button id="btnMouse" class="link">不开摄像头，用鼠标或触屏划着玩</button>
+    <p id="status" class="note" role="status">正在加载手部识别…</p>
+    <p class="note">画面只在你的设备上处理，不会上传，也不会保存。</p>
+  </div>
+</section>
+
+<section id="s-menu" class="screen">
+  <div class="col">
+    <p class="eyebrow">选一个玩法</p>
+    <div class="targets">
+      <button class="target" data-mode="timed"><b>限时</b><span>60 秒抢分</span></button>
+      <button class="target" data-mode="survival"><b>生存</b><span>漏掉 3 个就结束</span></button>
+    </div>
+    <p class="lead only-cam">食指在圆圈里停 1 秒就选中，也可以直接点。<br>先切几个飞过的水果练练手。</p>
+    <p class="lead only-nocam">点一个圆圈开始。<br>按住鼠标或手指，划过水果就能切开。</p>
+    <ul class="tips">
+      <li>挥得快才算一刀</li>
+      <li>一刀连切 3 个以上有加分</li>
+      <li>别碰带刺的黑球</li>
+      <li>切到金色星星会下果雨</li>
+    </ul>
+    <button id="btnUseCam" class="link only-nocam">改用摄像头玩</button>
+  </div>
+</section>
+
+<section id="s-over" class="screen">
+  <div class="col">
+    <p class="eyebrow" id="overWhy">时间到</p>
+    <div class="final"><span id="finalScore">0</span><small>分</small></div>
+    <p class="record" id="record" hidden>新纪录</p>
+    <dl class="stats">
+      <div><dt>切到</dt><dd id="stSliced">0</dd></div>
+      <div><dt>最高连切</dt><dd id="stCombo">0</dd></div>
+      <div><dt>历史最佳</dt><dd id="stBest">0</dd></div>
+    </dl>
+    <div class="targets">
+      <button class="target" id="again"><b>再来</b><span>同一个玩法</span></button>
+      <button class="target ghost" id="toMenu"><b>换玩法</b><span>回到选择</span></button>
+    </div>
+  </div>
+</section>
+
+<canvas id="stage"></canvas>
+
+<div id="hud">
+  <div class="score"><span id="score">0</span><small>最佳 <span id="best">0</span></small></div>
+  <div class="side">
+    <div id="timer"><span>60</span><small>秒</small></div>
+    <div id="hearts" aria-label="剩余生命">
+      <svg viewBox="0 0 24 24"><path d="M12 21s-7.5-4.7-9.6-9.3C.9 8.300 2.800 4.500 6.500 4.500c2 0 3.600 1.100 5.500 3.200 1.900-2.100 3.500-3.200 5.500-3.200 3.700 0 5.600 3.800 4.100 7.200C19.500 16.300 12 21 12 21z"/></svg>
+      <svg viewBox="0 0 24 24"><path d="M12 21s-7.5-4.7-9.6-9.3C.9 8.300 2.800 4.500 6.500 4.500c2 0 3.600 1.100 5.500 3.200 1.900-2.100 3.500-3.200 5.500-3.200 3.700 0 5.600 3.800 4.100 7.200C19.500 16.300 12 21 12 21z"/></svg>
+      <svg viewBox="0 0 24 24"><path d="M12 21s-7.5-4.7-9.6-9.3C.9 8.300 2.800 4.500 6.500 4.500c2 0 3.600 1.100 5.500 3.200 1.900-2.100 3.500-3.200 5.500-3.200 3.700 0 5.600 3.800 4.100 7.200C19.500 16.300 12 21 12 21z"/></svg>
+    </div>
+  </div>
+  <div id="banner"></div>
+</div>
+
+<div id="track" role="status"></div>
+<button id="mute" aria-label="开关声音" title="开关声音（M）">声音</button>
+<div id="flash"></div>
+<div id="debug" hidden></div>
+
+<script type="module" src="game.js"></script>
+</body>
+</html>

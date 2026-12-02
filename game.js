@@ -593,9 +593,17 @@ function moveBlade(b, rawX, rawY, now) {
   const canCut = S.state === 'playing' || S.state === 'menu';
   if (canCut && dist > 1.5 && b.speed > H * (hand ? SLICE_HAND : SLICE_POINTER)) sliceAlong(b, px, py, x, y, speed, now);
 }
+// 快速挥动时模型偶尔会把同一只手认成两只：手掌中心挨得太近的，只留第一只
+function dedupeHands(hands) {
+  if (hands.length < 2) return hands;
+  const mid = (p) => ({ x: (p[0].x + p[9].x) / 2, y: (p[0].y + p[9].y) / 2 });
+  const size = (p) => Math.hypot(p[0].x - p[9].x, p[0].y - p[9].y);
+  const [a, b] = hands, ca = mid(a), cb = mid(b);
+  return Math.hypot(ca.x - cb.x, ca.y - cb.y) < Math.max(size(a), size(b)) * 0.8 ? [a] : hands;
+}
 function onHands(landmarks, now) {
-  const tips = landmarks.map((lm) => ({ ...toScreen(lm[8]), used: false }));
-  S.hands = landmarks.map((lm) => lm.map(toScreen));
+  S.hands = dedupeHands(landmarks.map((lm) => lm.map(toScreen)));
+  const tips = S.hands.map((pts) => ({ x: pts[8].x, y: pts[8].y, used: false }));
   if (tips.length) S.handsAt = now;
   // 识别结果里两只手的顺序会变，按"离上一帧最近"把指尖配回各自的刀光
   const pairs = [];
